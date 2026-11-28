@@ -17,6 +17,10 @@ use Mo7mud\LaravelPaymentGateway\Console\PruneWebhookEventsCommand;
 use Mo7mud\LaravelPaymentGateway\Console\RedispatchUnfulfilledCommand;
 use Mo7mud\LaravelPaymentGateway\Console\ResolveRefundCommand;
 use Mo7mud\LaravelPaymentGateway\Console\SyncIntegrationsCommand;
+use Mo7mud\LaravelPaymentGateway\Contracts\GatewayAvailabilityInterface;
+use Mo7mud\LaravelPaymentGateway\Contracts\GatewayCredentialsResolver;
+use Mo7mud\LaravelPaymentGateway\Contracts\GatewaySettingsStore;
+use Mo7mud\LaravelPaymentGateway\Contracts\PaymentOwnerContext;
 use Mo7mud\LaravelPaymentGateway\Contracts\TransactionRunnerInterface;
 use Mo7mud\LaravelPaymentGateway\Gateways\Fawaterk\Exceptions\FawaterkApiException;
 use Mo7mud\LaravelPaymentGateway\Gateways\Fawaterk\FawaterkClient;
@@ -31,6 +35,9 @@ use Mo7mud\LaravelPaymentGateway\Gateways\Kashier\KashierGateway;
 use Mo7mud\LaravelPaymentGateway\Gateways\Kashier\KashierSignatureVerifier;
 use Mo7mud\LaravelPaymentGateway\Gateways\Kashier\KashierStatusMapper;
 use Mo7mud\LaravelPaymentGateway\Infrastructure\DatabaseTransactionRunner;
+use Mo7mud\LaravelPaymentGateway\Ownership\ConfigCredentials;
+use Mo7mud\LaravelPaymentGateway\Ownership\PaymentOwnership;
+use Mo7mud\LaravelPaymentGateway\Ownership\SingleOwner;
 use Mo7mud\LaravelPaymentGateway\Repositories\EloquentPaymentRepository;
 use Mo7mud\LaravelPaymentGateway\Repositories\EloquentRefundRepository;
 use Mo7mud\LaravelPaymentGateway\Repositories\EloquentWebhookEventRepository;
@@ -55,6 +62,9 @@ final class PaymentServiceProvider extends ServiceProvider
         $this->app->singleton(RefundRepositoryInterface::class, EloquentRefundRepository::class);
         $this->app->singleton(TransactionRunnerInterface::class, DatabaseTransactionRunner::class);
         $this->app->singleton(PaymentStateManager::class);
+        $this->app->singletonIf(PaymentOwnerContext::class, SingleOwner::class);
+        $this->app->singletonIf(GatewayCredentialsResolver::class, ConfigCredentials::class);
+        $this->app->singletonIf(GatewaySettingsStore::class, static fn (Application $app): GatewaySettingsStore => $app->make(EnvironmentManager::class));
         $this->app->singleton(PayloadRedactor::class, static fn (): PayloadRedactor => new PayloadRedactor(
             (array) config('payment-gateway.webhooks.redact_keys', PayloadRedactor::DEFAULT_KEYS),
         ));
@@ -68,12 +78,13 @@ final class PaymentServiceProvider extends ServiceProvider
         ));
         $this->app->singleton(GatewaySettingsManager::class, static fn (Application $app): GatewaySettingsManager => new GatewaySettingsManager(
             $app->make(PaymentIntegrationService::class),
-            $app->make(EnvironmentManager::class),
+            $app->make(GatewaySettingsStore::class),
         ));
 
-        $this->app->singleton(GatewayManager::class, static fn (Application $app): GatewayManager => new GatewayManager(
+        $this->app->singleton(GatewayManager::class, fn (Application $app): GatewayManager => new GatewayManager(
             (array) config('payment-gateway.gateways', []),
             static fn (string $class) => $app->make($class),
+            fn (string $gateway): string => (PaymentOwnership::current() ?? '').'|'.hash('sha256', serialize($this->gatewayConfig($gateway))),
         ));
 
         $this->app->singleton(PaymentService::class, fn (Application $app): PaymentService => new PaymentService(
@@ -85,7 +96,7 @@ final class PaymentServiceProvider extends ServiceProvider
             refunds: $app->make(RefundRepositoryInterface::class),
             events: $app->make(Dispatcher::class),
             logger: $this->logger($app),
-            availability: $this->enforceGatewayToggles() ? $app->make(PaymentIntegrationService::class) : null,
+            availability: $this->availability($app),
             redactor: $app->make(PayloadRedactor::class),
             options: [
                 'creation_lock_seconds' => (int) config('payment-gateway.payments.creation_lock_seconds', 120),
@@ -178,8 +189,9 @@ final class PaymentServiceProvider extends ServiceProvider
     {
         $this->app->singleton(KashierStatusMapper::class);
 
-        $this->app->singleton(KashierClientInterface::class, static function (Application $app): KashierClientInterface {
-            $config = (array) config('payment-gateway.kashier', []);
+        // Built per owner: the gateway manager caches one instance per owner and credentials.
+        $this->app->bind(KashierClientInterface::class, function (Application $app): KashierClientInterface {
+            $config = $this->gatewayConfig('kashier');
             $environment = (string) ($config['environment'] ?? 'test');
 
             return new KashierClient(
@@ -194,16 +206,16 @@ final class PaymentServiceProvider extends ServiceProvider
             );
         });
 
-        $this->app->singleton(KashierSignatureVerifier::class, static fn (): KashierSignatureVerifier => new KashierSignatureVerifier(
-            (string) config('payment-gateway.kashier.payment_api_key', ''),
-            array_values((array) config('payment-gateway.kashier.required_signed_keys', KashierSignatureVerifier::DEFAULT_REQUIRED_KEYS)),
+        $this->app->bind(KashierSignatureVerifier::class, fn (): KashierSignatureVerifier => new KashierSignatureVerifier(
+            (string) ($this->gatewayConfig('kashier')['payment_api_key'] ?? ''),
+            array_values((array) ($this->gatewayConfig('kashier')['required_signed_keys'] ?? KashierSignatureVerifier::DEFAULT_REQUIRED_KEYS)),
         ));
 
-        $this->app->singleton(KashierGateway::class, fn (Application $app): KashierGateway => new KashierGateway(
+        $this->app->bind(KashierGateway::class, fn (Application $app): KashierGateway => new KashierGateway(
             client: $app->make(KashierClientInterface::class),
             signatures: $app->make(KashierSignatureVerifier::class),
             statuses: $app->make(KashierStatusMapper::class),
-            config: (array) config('payment-gateway.kashier', []),
+            config: $this->gatewayConfig('kashier'),
             logger: $this->logger($app),
         ));
     }
@@ -212,8 +224,8 @@ final class PaymentServiceProvider extends ServiceProvider
     {
         $this->app->singleton(FawaterkMapper::class);
 
-        $this->app->singleton(FawaterkTokenManager::class, static function (Application $app): FawaterkTokenManager {
-            $config = (array) config('payment-gateway.fawaterk', []);
+        $this->app->bind(FawaterkTokenManager::class, function (Application $app): FawaterkTokenManager {
+            $config = $this->gatewayConfig('fawaterk');
             $environment = (string) ($config['environment'] ?? 'test');
             $apiBaseUrl = (string) (($config['api_base_url'] ?? '') ?: ($config['api_base_urls'][$environment] ?? ''));
             $http = $app->make(HttpFactory::class);
@@ -253,8 +265,8 @@ final class PaymentServiceProvider extends ServiceProvider
             );
         });
 
-        $this->app->singleton(FawaterkClientInterface::class, static function (Application $app): FawaterkClientInterface {
-            $config = (array) config('payment-gateway.fawaterk', []);
+        $this->app->bind(FawaterkClientInterface::class, function (Application $app): FawaterkClientInterface {
+            $config = $this->gatewayConfig('fawaterk');
             $environment = (string) ($config['environment'] ?? 'test');
 
             return new FawaterkClient(
@@ -266,17 +278,41 @@ final class PaymentServiceProvider extends ServiceProvider
             );
         });
 
-        $this->app->singleton(FawaterkSignatureVerifier::class, static fn (): FawaterkSignatureVerifier => new FawaterkSignatureVerifier(
-            (string) config('payment-gateway.fawaterk.vendor_api_key', ''),
+        $this->app->bind(FawaterkSignatureVerifier::class, fn (): FawaterkSignatureVerifier => new FawaterkSignatureVerifier(
+            (string) ($this->gatewayConfig('fawaterk')['vendor_api_key'] ?? ''),
         ));
 
-        $this->app->singleton(FawaterkGateway::class, static fn (Application $app): FawaterkGateway => new FawaterkGateway(
+        $this->app->bind(FawaterkGateway::class, fn (Application $app): FawaterkGateway => new FawaterkGateway(
             client: $app->make(FawaterkClientInterface::class),
             mapper: $app->make(FawaterkMapper::class),
             signatures: $app->make(FawaterkSignatureVerifier::class),
-            config: (array) config('payment-gateway.fawaterk', []),
+            config: $this->gatewayConfig('fawaterk'),
             cache: $app->make('cache')->store(),
         ));
+    }
+
+    /**
+     * A gateway's configuration for the current owner: the config file, with
+     * the keys the credentials resolver returns for that owner on top.
+     *
+     * @return array<mixed>
+     */
+    private function gatewayConfig(string $gateway): array
+    {
+        $config = (array) config('payment-gateway.'.$gateway, []);
+        $owned = $this->app->make(GatewayCredentialsResolver::class)->resolve($gateway, PaymentOwnership::current());
+
+        return array_replace($config, $owned);
+    }
+
+    /** The application's own availability rules when it binds them, else the admin page switches when enforced. */
+    private function availability(Application $app): ?GatewayAvailabilityInterface
+    {
+        if ($app->bound(GatewayAvailabilityInterface::class)) {
+            return $app->make(GatewayAvailabilityInterface::class);
+        }
+
+        return $this->enforceGatewayToggles() ? $app->make(PaymentIntegrationService::class) : null;
     }
 
     private function logger(Application $app): LoggerInterface

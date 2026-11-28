@@ -6,6 +6,7 @@ namespace Mo7mud\LaravelPaymentGateway\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Mo7mud\LaravelPaymentGateway\Enums\RefundStatus;
+use Mo7mud\LaravelPaymentGateway\Ownership\BelongsToPaymentOwner;
 use Mo7mud\LaravelPaymentGateway\Support\PackageConfig;
 use Mo7mud\LaravelPaymentGateway\ValueObjects\Currency;
 use Mo7mud\LaravelPaymentGateway\ValueObjects\Money;
@@ -32,6 +33,8 @@ use Mo7mud\LaravelPaymentGateway\ValueObjects\Money;
  */
 final class PaymentRefund extends Model
 {
+    use BelongsToPaymentOwner;
+
     public const SOURCE_API = 'api';
 
     public const SOURCE_WEBHOOK = 'webhook';

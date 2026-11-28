@@ -61,6 +61,7 @@ use Mo7mud\LaravelPaymentGateway\Exceptions\UnsupportedPaymentOperationException
 use Mo7mud\LaravelPaymentGateway\Exceptions\WebhookVerificationException;
 use Mo7mud\LaravelPaymentGateway\Models\Payment;
 use Mo7mud\LaravelPaymentGateway\Models\PaymentRefund;
+use Mo7mud\LaravelPaymentGateway\Ownership\PaymentOwnership;
 use Mo7mud\LaravelPaymentGateway\Repositories\InMemoryRefundRepository;
 use Mo7mud\LaravelPaymentGateway\Repositories\PaymentRepositoryInterface;
 use Mo7mud\LaravelPaymentGateway\Repositories\RefundRepositoryInterface;
@@ -584,11 +585,14 @@ final class PaymentService
         $maxDispatches = max(1, (int) $this->options['fulfilment_max_dispatches']);
         $raised = 0;
 
-        foreach ($this->payments->findUnfulfilledCandidates($paidBefore, $now, $maxDispatches, $limit) as $candidate) {
+        // Without an owner in context this runs for every owner, each payment as its own owner.
+        $candidates = PaymentOwnership::acrossOwners(fn (): iterable => $this->payments->findUnfulfilledCandidates($paidBefore, $now, $maxDispatches, $limit));
+
+        foreach ($candidates as $candidate) {
             $reference = (string) $candidate->reference;
 
             try {
-                if ($this->redispatchFulfilment($reference, $paidBefore, $now, $maxDispatches)) {
+                if (PaymentOwnership::runAs($candidate->owner_key, fn (): bool => $this->redispatchFulfilment($reference, $paidBefore, $now, $maxDispatches))) {
                     $raised++;
                 }
             } catch (Throwable $e) {

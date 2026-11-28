@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mo7mud\LaravelPaymentGateway\Console;
 
 use Illuminate\Console\Command;
+use Mo7mud\LaravelPaymentGateway\Ownership\PaymentOwnership;
 use Mo7mud\LaravelPaymentGateway\Repositories\WebhookEventRepositoryInterface;
 
 final class PruneWebhookEventsCommand extends Command
@@ -16,7 +17,8 @@ final class PruneWebhookEventsCommand extends Command
     public function handle(WebhookEventRepositoryInterface $events): int
     {
         $days = max(1, (int) ($this->option('days') ?? config('payment-gateway.webhooks.retention_days', 90)));
-        $deleted = $events->prune(now()->subDays($days)->toImmutable());
+        // Retention is the same for every owner.
+        $deleted = PaymentOwnership::acrossOwners(static fn (): int => $events->prune(now()->subDays($days)->toImmutable()));
 
         $this->info("Deleted {$deleted} webhook events older than {$days} days.");
 

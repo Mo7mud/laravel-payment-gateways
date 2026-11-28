@@ -76,6 +76,8 @@ php artisan vendor:publish --tag=payment-gateway-config
 config(['payment-gateway.kashier.secret_key' => decrypt($row->value)]);
 ```
 
+ولو المفاتيح بتختلف حسب المالك (مستأجر في SaaS)، استخدم `GatewayCredentialsResolver` بدل كده (القسم 13).
+
 ### صفحة الإعدادات (`GatewaySettingsManager`)
 الحزمة فيها صفحة Blade جاهزة، وفيها كمان خدمة `Admin\GatewaySettingsManager` اللي فيها كل المنطق، علشان أي لوحة (Blade، أو Filament، أو Livewire، أو API) تبني الفورم بتاعها من غير ما تكرره.
 
@@ -219,6 +221,8 @@ creation_failed  failed / cancelled / expired ──(دفع اتأكد متأخ�
 |---|---|
 | `POST {prefix}/webhooks/{gateway}/{type?}` | Kashier: `/webhooks/kashier`. Fawaterk: `/webhooks/fawaterk/paid_json` و`/failed` و`/cancel` و`/refund` |
 | `GET\|POST {prefix}/return/{gateway}` | رجوع العميل. الـ query مش بيغيّر الحالة، بس ممكن يتسأل الـ API (تحت). وبعدها redirect أو JSON |
+| `POST {prefix}/owners/{owner}/webhooks/{gateway}/{type?}` | نفس الـ webhook لمالك واحد (`payment-gateway.owner.webhook`). التوقيع بيتراجع بمفاتيح المالك ده (القسم 13) |
+| `GET\|POST {prefix}/owners/{owner}/return/{gateway}` | نفس الرجوع لمالك واحد (`payment-gateway.owner.return`) |
 
 أكواد الرد على الـ webhook: `401` توقيع غلط، و`200` اتعالج أو اتجاهل أو فشل بشكل نهائي، و`503` غلطة مؤقتة أو مشكلة في الإعدادات (هيتبعت تاني)، و`500` خطأ مش متوقع، و`409` مكرر (Kashier).
 
@@ -287,3 +291,35 @@ if ($status->isPaid()) {
 - [ ] قناة لوج `payments` + تنبيه على `critical`
 - [ ] الـ listener بتاع `PaymentSucceeded` idempotent وبينادي `markFulfilled()`، وتنبيه على `payment.listener_failed` و`payment.fulfilment_redispatch_exhausted`
 - [ ] دفعة حقيقية صغيرة + refund ليها على كل بوابة
+
+## 13. أكتر من مالك (SaaS)
+لو التطبيق فيه مستأجرين، وكل واحد ليه حساب تاجر ومفاتيح لوحده. والتطبيق الفردي مش محتاج أي حاجة من دي: كل حاجة بتشتغل زي الأول.
+
+**1. المالك الحالي:** اربط `Contracts\PaymentOwnerContext`. الـ `current()` بترجع المفتاح العام للمستأجر الحالي (ULID مثلاً، لحد 64 حرف `[A-Za-z0-9_-]`)، و`run($owner, $callback)` بتدخل التطبيق في المستأجر ده وترجّعه زي ما كان، وبترمي `UnknownPaymentOwnerException` لو المالك مش موجود.
+```php
+$this->app->singleton(PaymentOwnerContext::class, TenantPaymentOwner::class);
+```
+
+**2. المفاتيح:** اربط `Contracts\GatewayCredentialsResolver`. الـ `resolve($gateway, $owner)` بترجع array بنفس مفاتيح `config('payment-gateway.<gateway>')` (`payment_api_key` و`secret_key` و`merchant_id` و`environment` و`webhook_url` و`return_url`...)، واللي ترجعه بيتحط فوق الـ config. وبتتنادى كل مرة الـ gateway بيتطلب، فخلّيها تقرا من كاش، وعمرها ما ترجّع مفاتيح مالك تاني.
+```php
+public function resolve(string $gateway, ?string $owner): array
+{
+    return $owner === null ? [] : $this->tenantSettings($owner)->gateway($gateway); // decrypted
+}
+```
+الـ `GatewayManager` بيبني gateway لكل مالك ولكل مفاتيح، ولو المفاتيح اتغيرت بيتبني من جديد لوحده. و`GatewayManager::forget()` بيمسح المبني كله.
+
+**3. الجداول:** كل صف في `gateway_payments` و`gateway_payment_refunds` و`gateway_payment_webhook_events` فيه `owner_key` (فاضي من غير مالك). وأي query بيتقيد بالمالك الحالي، وأي صف جديد بياخده، ومحدش يقدر يغيّره. ومنع تكرار الـ webhook بقى لكل مالك. والـ `reference` لازم يفضل فريد على مستوى التطبيق كله (استخدم ULID).
+
+**4. الـ webhooks والرجوع:** كل مالك يحط في لوحة البوابة الروابط اللي فيها مفتاحه: `route('payment-gateway.owner.webhook', ['owner' => $tenant->ulid, 'gateway' => 'kashier'])`، وكذلك `payment-gateway.owner.return`. والأحسن ترجّعها من الـ resolver في `webhook_url` و`return_url`. والـ middleware `EnterPaymentOwner` بيدخل المالك من الرابط قبل التحقق، فالتوقيع بيتراجع بسره هو، ومحتوى الإشعار عمره ما بيحدد المالك.
+
+**5. الأوامر المجدولة:** `payments:reconcile` و`payments:redispatch-unfulfilled` بيقروا كل الملاك، وبيعالجوا كل دفع جوه `run()` بتاع مالكه، فالـ queries والمفاتيح بتاعته هو. و`payments:resolve-refund` بيشتغل كمالك الاسترداد. و`payments:prune-webhooks` بيمسح لكل الملاك بنفس المدة.
+
+**6. الـ events:** كل event فيه `owner` (المفتاح العام، أو null)، علشان الـ listener، حتى لو queued، يشتغل كمالك الدفع.
+
+**7. الإغلاق عند الشك:** `PAYMENT_GATEWAY_OWNERS_REQUIRED=true` (`owners.required`). ساعتها أي query أو دفع جديد من غير مالك بيرمي `MissingPaymentOwnerException`، والـ webhooks والرجوع مش بتتقبل غير على روابط الملاك (غير كده `404`، والمالك المجهول `404`).
+
+**8. صفحة الإعدادات:** `GatewaySettingsManager` بيحفظ عن طريق `Contracts\GatewaySettingsStore` (الافتراضي `.env`). ولو ربطت store بتاعك (إعدادات مشفرة لكل مستأجر)، الحفظ بيروح له، ومن غير `config:clear` ولا `queue:restart`. ولو التطبيق ليه لوحته، سيب `admin.enabled` مقفول.
+
+**9. التوافر:** لو ربطت `Contracts\GatewayAvailabilityInterface` (تفعيل البوابة لكل مستأجر مثلاً)، بيتستخدم بدل مفاتيح صفحة الإعدادات.
+

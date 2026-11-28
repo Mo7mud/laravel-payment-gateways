@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mo7mud\LaravelPaymentGateway\Admin;
 
 use InvalidArgumentException;
+use Mo7mud\LaravelPaymentGateway\Contracts\GatewaySettingsStore;
 use RuntimeException;
 
 /**
@@ -14,11 +15,16 @@ use RuntimeException;
  * interpolation or escape processing ("$1", "${APP_KEY}" and "\" stay
  * literal). Values that cannot be represented that way are rejected.
  */
-final class EnvironmentManager
+final class EnvironmentManager implements GatewaySettingsStore
 {
     private const KEY_PATTERN = '/^[A-Z][A-Z0-9_]*$/';
 
     public function __construct(private readonly ?string $path = null) {}
+
+    public function needsRuntimeRefresh(): bool
+    {
+        return true;
+    }
 
     public function get(string $key, mixed $default = null): mixed
     {

@@ -3,7 +3,7 @@
 المرجع: `04-package-review.md` (ملفات المشروع). النطاق: R1 ← R3 ← R16 ← `v0.2.0` ✅، والباقي مؤجّل.
 
 **الإصدار الحالي:** `v0.2.0` (2026-10-22). والحزمة مقفولة لحد ما مشروع يطلب حاجة.
-**الجاي:** رد دعم Kashier على شكل الـ abandon (E-K4)، وبعده باقي تجارب `docs/experiments.md`. والمشروع التجريبي: `pg-playground` على pg.rawajai.click.
+**الجاي:** إصدار `v0.3.0` بتعدد الملاك لما صاحب المشروع يوافق، وبعده رد دعم Kashier على شكل الـ abandon (E-K4)، وبعده باقي تجارب `docs/experiments.md`. والمشروع التجريبي: `pg-playground` على pg.rawajai.click.
 
 ## الحالة
 | البند | الحالة | ملاحظة |
@@ -14,9 +14,12 @@
 | R16 `cancelPayment()` | ✅ | E-K4: الـ abandon بيفشل على Kashier test، فالإلغاء بيكمّل محلياً. ومستنيين رد الدعم |
 | طبقة الإعدادات لأي لوحة (`package-admin-refactor.md`) | ✅ الخطوات 1–4 | `GatewaySettingsManager` + `SettingsSaveResult`، ومفاتيح test/live لكل بوابة، والكونترولر بقى رفيع، والترجمة (ar/en)، وإرشادات Boost، والتوثيق في `docs/usage.md` |
 | التنظيف قبل Packagist | ✅ | Pint على الكود كله، وphpstan level 6 من غير baseline |
+| تعدد الملاك (طلب القالب `filament-starter`، قراره D9) | ✅ مستني الإصدار | عقد المالك وعقد المفاتيح، و`owner_key` في الجداول، وروابط webhook ورجوع لكل مالك، والأوامر بتشتغل كمالك كل دفع، و`owner` في الـ events، و`owners.required`، وعقد تخزين لصفحة الإعدادات. والتوثيق في `docs/usage.md` القسم 13 |
 | الباقي (R2 الاختبار، R4–R15، R17–R19) | ⏸️ مؤجّل | بيتعمل بس لو مشروع طلبه |
 
 ## قرارات
+- **تعدد الملاك:** المالك بيتحدد من `PaymentOwnerContext` بس (والرابط في الـ webhook)، وعمره ما بيتاخد من محتوى الإشعار. والـ scope global على الموديلات الثلاثة، فأي query في الحزمة بيتقيد لوحده من غير ما نغيّر الـ repositories. والقراءة عبر الملاك بس في الأوامر المجدولة (`PaymentOwnership::acrossOwners`)، وبعدها كل دفع جوه `runAs()` بتاع مالكه. و`owner_key` نص مش null (فاضي من غير مالك) علشان الـ unique يفضل شغال على MySQL. والـ `reference` فضل فريد على مستوى التطبيق، ومعرّفات البوابة كمان (الـ lookup متقيد بالمالك، والتكرار بيفشل مقفول). ومنع تكرار الـ webhook بقى لكل مالك.
+- **مفاتيح المالك:** `GatewayCredentialsResolver` بيرجّع مفاتيح بتتحط فوق الـ config، وخدمات البوابات بقت `bind`، و`GatewayManager` بيخزن نسخة لكل (مالك + hash الإعدادات)، فتغيير المفاتيح بيبني نسخة جديدة من غير restart.
 - **R1:** الآلية مفعّلة افتراضياً (مفيش تطبيقات شغالة بالحزمة لسه). والدفع `refunded` بالكامل مش بيتعاد إطلاقه.
 - **R16:** `cancelPayment()` بيرجّع `PaymentStatus`، ومبيرميش exception لو الدفع مش مفتوح. وفي Kashier بنقرا الـ session بعد الـ abandon علشان الدفع اللي اتعمل قبلها بلحظة يفضل مدفوع. والـ client capability منفصلة (`KashierSessionCancellationInterface`) علشان منكسرش أي implementation موجودة.
 - **R3:** الـ sync عن طريق `getPaymentStatus()` بتاع الـ service (نفس قواعد الثقة)، والـ throttle بـ `cache->add` من غير ما نعمل release. والـ redirect لكل دفع بيتأكد منه مرتين: وقت الإنشاء (exception)، ووقت الرجوع (fallback للقالب).

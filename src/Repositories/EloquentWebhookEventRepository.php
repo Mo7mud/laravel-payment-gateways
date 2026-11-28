@@ -7,6 +7,7 @@ namespace Mo7mud\LaravelPaymentGateway\Repositories;
 use DateTimeInterface;
 use Mo7mud\LaravelPaymentGateway\Enums\WebhookEventStatus;
 use Mo7mud\LaravelPaymentGateway\Models\WebhookEvent;
+use Mo7mud\LaravelPaymentGateway\Ownership\PaymentOwnership;
 
 final class EloquentWebhookEventRepository implements WebhookEventRepositoryInterface
 {
@@ -43,6 +44,7 @@ final class EloquentWebhookEventRepository implements WebhookEventRepositoryInte
         // truncation warnings on MySQL. The unique (gateway, event_id) index
         // turns concurrent deliveries into a single row on every driver.
         $inserted = WebhookEvent::query()->insertOrIgnore([
+            'owner_key' => PaymentOwnership::scope() ?? PaymentOwnership::NONE,
             'gateway' => $gateway,
             'event_id' => $eventId,
             'event_type' => $eventType,

@@ -21,14 +21,20 @@ use Throwable;
  */
 final class GatewayManager
 {
-    /** @var array<string, PaymentGatewayInterface> */
+    /** @var array<string, PaymentGatewayInterface> ready instances, shared by every scope */
+    private array $fixed = [];
+
+    /** @var array<string, array<string, PaymentGatewayInterface>> scope => key => gateway */
     private array $resolved = [];
 
     /** @var array<string, class-string|Closure> keyed definitions */
     private array $keyed = [];
 
-    /** @var list<class-string|Closure> unkeyed definitions */
+    /** @var array<int, class-string|Closure> unkeyed definitions */
     private array $unkeyed = [];
+
+    /** @var array<int, string> unkeyed definition index => the gateway key it builds */
+    private array $unkeyedNames = [];
 
     /** @var array<string, string> definition => last resolution error */
     private array $errors = [];
@@ -36,17 +42,24 @@ final class GatewayManager
     /** @var Closure(string): PaymentGatewayInterface */
     private Closure $resolver;
 
+    /** @var (Closure(string): string)|null */
+    private ?Closure $scope;
+
     /**
      * @param  iterable<int|string, PaymentGatewayInterface|class-string|Closure>  $gateways
      * @param  (Closure(string): PaymentGatewayInterface)|null  $resolver
+     * @param  (Closure(string): string)|null  $scope  gateway key => the scope its instance is cached for
+     *                                                 (the owner and its credentials), so each owner gets
+     *                                                 a gateway built with its own keys
      */
-    public function __construct(iterable $gateways, ?Closure $resolver = null)
+    public function __construct(iterable $gateways, ?Closure $resolver = null, ?Closure $scope = null)
     {
         $this->resolver = $resolver ?? static fn (string $class): PaymentGatewayInterface => new $class;
+        $this->scope = $scope;
 
         foreach ($gateways as $key => $gateway) {
             if ($gateway instanceof PaymentGatewayInterface) {
-                $this->resolved[self::keyOf($gateway->name())] = $gateway;
+                $this->fixed[self::keyOf($gateway->name())] = $gateway;
 
                 continue;
             }
@@ -68,18 +81,25 @@ final class GatewayManager
     {
         $key = self::keyOf($name);
 
-        if (isset($this->resolved[$key])) {
-            return $this->resolved[$key];
+        if (isset($this->fixed[$key])) {
+            return $this->fixed[$key];
+        }
+
+        $scope = $this->scope !== null ? ($this->scope)($key) : '';
+
+        if (isset($this->resolved[$scope][$key])) {
+            return $this->resolved[$scope][$key];
         }
 
         if (isset($this->keyed[$key])) {
-            $gateway = $this->build($this->keyed[$key]);
-            unset($this->keyed[$key]);
-
-            return $this->resolved[$key] = $gateway;
+            return $this->resolved[$scope][$key] = $this->build($this->keyed[$key]);
         }
 
         foreach ($this->unkeyed as $index => $definition) {
+            if (isset($this->unkeyedNames[$index]) && $this->unkeyedNames[$index] !== $key) {
+                continue;
+            }
+
             try {
                 $gateway = $this->build($definition);
             } catch (Throwable $e) {
@@ -88,11 +108,12 @@ final class GatewayManager
                 continue;
             }
 
-            unset($this->unkeyed[$index]);
-            $this->resolved[self::keyOf($gateway->name())] = $gateway;
+            $built = self::keyOf($gateway->name());
+            $this->unkeyedNames[$index] = $built;
+            $this->resolved[$scope][$built] = $gateway;
 
-            if (isset($this->resolved[$key])) {
-                return $this->resolved[$key];
+            if ($built === $key) {
+                return $gateway;
             }
         }
 
@@ -112,7 +133,23 @@ final class GatewayManager
     {
         $key = self::keyOf($name);
 
-        return isset($this->resolved[$key]) || isset($this->keyed[$key]);
+        if (isset($this->fixed[$key]) || isset($this->keyed[$key]) || in_array($key, $this->unkeyedNames, true)) {
+            return true;
+        }
+
+        foreach ($this->resolved as $gateways) {
+            if (isset($gateways[$key])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Drops the built gateways, so the next lookup reads the credentials again. */
+    public function forget(): void
+    {
+        $this->resolved = [];
     }
 
     private function build(string|Closure $definition): PaymentGatewayInterface

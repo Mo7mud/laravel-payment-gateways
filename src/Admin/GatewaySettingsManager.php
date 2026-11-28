@@ -13,8 +13,10 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
+use Mo7mud\LaravelPaymentGateway\Contracts\GatewaySettingsStore;
 use Mo7mud\LaravelPaymentGateway\Models\PaymentIntegrationGateway;
 use Mo7mud\LaravelPaymentGateway\Models\PaymentIntegrationPackage;
+use Mo7mud\LaravelPaymentGateway\Services\GatewayManager;
 use Mo7mud\LaravelPaymentGateway\Support\Translation;
 use Throwable;
 
@@ -44,7 +46,7 @@ final class GatewaySettingsManager
 
     public function __construct(
         private readonly PaymentIntegrationService $integrations,
-        private readonly EnvironmentManager $environment,
+        private readonly GatewaySettingsStore $environment,
     ) {}
 
     /** Fails closed: without a configured Gate ability nobody has access. */
@@ -294,7 +296,8 @@ final class GatewaySettingsManager
             collect((array) ($validated['gateways'] ?? []))->mapWithKeys(static fn ($value, $id): array => [(int) $id => (bool) $value])->all(),
         );
 
-        $warnings = $this->refreshRuntimeConfiguration();
+        $warnings = $this->environment->needsRuntimeRefresh() ? $this->refreshRuntimeConfiguration() : [];
+        app(GatewayManager::class)->forget();
 
         Log::info('payment-gateway.settings.updated', array_merge($context, [
             'env_keys' => array_keys($environmentValues),

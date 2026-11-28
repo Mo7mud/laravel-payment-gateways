@@ -6,11 +6,13 @@ namespace Mo7mud\LaravelPaymentGateway\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Mo7mud\LaravelPaymentGateway\Enums\PaymentStatus;
+use Mo7mud\LaravelPaymentGateway\Ownership\BelongsToPaymentOwner;
 use Mo7mud\LaravelPaymentGateway\Support\PackageConfig;
 use Mo7mud\LaravelPaymentGateway\ValueObjects\Currency;
 use Mo7mud\LaravelPaymentGateway\ValueObjects\Money;
 
 /**
+ * @property string $owner_key
  * @property string $reference
  * @property string $gateway
  * @property PaymentStatus $status
@@ -40,6 +42,8 @@ use Mo7mud\LaravelPaymentGateway\ValueObjects\Money;
  */
 final class Payment extends Model
 {
+    use BelongsToPaymentOwner;
+
     protected $guarded = ['id'];
 
     protected $casts = [

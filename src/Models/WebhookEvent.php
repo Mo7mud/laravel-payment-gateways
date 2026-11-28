@@ -6,6 +6,7 @@ namespace Mo7mud\LaravelPaymentGateway\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Mo7mud\LaravelPaymentGateway\Enums\WebhookEventStatus;
+use Mo7mud\LaravelPaymentGateway\Ownership\BelongsToPaymentOwner;
 use Mo7mud\LaravelPaymentGateway\Support\PackageConfig;
 
 /**
@@ -13,6 +14,8 @@ use Mo7mud\LaravelPaymentGateway\Support\PackageConfig;
  */
 final class WebhookEvent extends Model
 {
+    use BelongsToPaymentOwner;
+
     protected $guarded = ['id'];
 
     protected $casts = [

@@ -7,8 +7,11 @@ namespace Mo7mud\LaravelPaymentGateway\Services;
 use DateTimeImmutable;
 use DateTimeInterface;
 use Mo7mud\LaravelPaymentGateway\DTOs\PaymentStatusRequest;
+use Mo7mud\LaravelPaymentGateway\DTOs\PaymentStatusResult;
 use Mo7mud\LaravelPaymentGateway\DTOs\ReconciliationResult;
 use Mo7mud\LaravelPaymentGateway\Enums\PaymentStatus;
+use Mo7mud\LaravelPaymentGateway\Models\Payment;
+use Mo7mud\LaravelPaymentGateway\Ownership\PaymentOwnership;
 use Mo7mud\LaravelPaymentGateway\Repositories\InMemoryRefundRepository;
 use Mo7mud\LaravelPaymentGateway\Repositories\PaymentRepositoryInterface;
 use Mo7mud\LaravelPaymentGateway\Repositories\RefundRepositoryInterface;
@@ -49,56 +52,44 @@ final class PaymentReconciliationService
         $failed = 0;
         $failures = [];
 
-        $candidates = $this->payments->findReconciliationCandidates(
+        // Without an owner in context this runs for every owner, each payment
+        // as its own owner, so its queries and gateway keys are that owner's.
+        $candidates = PaymentOwnership::acrossOwners(fn (): iterable => $this->payments->findReconciliationCandidates(
             staleBefore: $staleBefore,
             statuses: [PaymentStatus::INITIATING, PaymentStatus::PENDING, PaymentStatus::PROCESSING],
             limit: $limit,
             dueAt: $now,
             createdAfter: $createdAfter,
-        );
+        ));
 
         foreach ($candidates as $payment) {
             $examined++;
-            $reference = (string) $payment->reference;
-            $before = $payment->status;
 
             try {
-                if ($before === PaymentStatus::INITIATING) {
-                    $this->paymentService->failStaleInitiation($reference) ? $updated++ : $skipped++;
-
-                    continue;
-                }
-
-                $this->paymentService->reconcilePayment(new PaymentStatusRequest($reference));
-                $this->paymentService->expireIfDue($reference, $now);
-
-                $after = $this->payments->findByReference($reference);
-                $after === null || $after->status === $before ? $skipped++ : $updated++;
+                PaymentOwnership::runAs($payment->owner_key, function () use ($payment, $now, &$updated, &$skipped, &$failed, &$failures): void {
+                    $this->reconcileOne($payment, $now, $updated, $skipped, $failed, $failures);
+                });
             } catch (Throwable $e) {
+                // The owner itself could not be entered (removed, suspended).
                 $failed++;
                 $failures[] = [
-                    'payment_reference' => $reference,
+                    'payment_reference' => (string) $payment->reference,
                     'exception' => $e::class,
                     'message' => mb_substr($e->getMessage(), 0, 300),
                 ];
-
-                // No answer from the gateway: still close the payment once its
-                // checkout has expired, so it does not stay "pending" forever.
-                try {
-                    $this->paymentService->expireIfDue($reference, $now);
-                } catch (Throwable) {
-                    // Reported above.
-                }
-            } finally {
-                $this->reschedule($reference, $now);
             }
         }
 
-        foreach ($this->refunds->paymentsWithPendingRefunds($now->modify('-10 minutes'), $limit) as $reference) {
+        $pending = PaymentOwnership::acrossOwners(fn (): array => array_map(
+            fn (string $reference): array => [$reference, $this->payments->findByReference($reference)?->owner_key],
+            [...$this->refunds->paymentsWithPendingRefunds($now->modify('-10 minutes'), $limit)],
+        ));
+
+        foreach ($pending as [$reference, $owner]) {
             $examined++;
 
             try {
-                $this->paymentService->reconcilePayment(new PaymentStatusRequest($reference));
+                PaymentOwnership::runAs($owner, fn (): PaymentStatusResult => $this->paymentService->reconcilePayment(new PaymentStatusRequest($reference)));
                 $skipped++;
             } catch (Throwable $e) {
                 $failed++;
@@ -111,6 +102,46 @@ final class PaymentReconciliationService
         }
 
         return new ReconciliationResult($examined, $updated, $skipped, $failed, $failures);
+    }
+
+    /**
+     * @param  list<array{payment_reference: string, exception: string, message: string}>  $failures
+     */
+    private function reconcileOne(Payment $payment, DateTimeImmutable $now, int &$updated, int &$skipped, int &$failed, array &$failures): void
+    {
+        $reference = (string) $payment->reference;
+        $before = $payment->status;
+
+        try {
+            if ($before === PaymentStatus::INITIATING) {
+                $this->paymentService->failStaleInitiation($reference) ? $updated++ : $skipped++;
+
+                return;
+            }
+
+            $this->paymentService->reconcilePayment(new PaymentStatusRequest($reference));
+            $this->paymentService->expireIfDue($reference, $now);
+
+            $after = $this->payments->findByReference($reference);
+            $after === null || $after->status === $before ? $skipped++ : $updated++;
+        } catch (Throwable $e) {
+            $failed++;
+            $failures[] = [
+                'payment_reference' => $reference,
+                'exception' => $e::class,
+                'message' => mb_substr($e->getMessage(), 0, 300),
+            ];
+
+            // No answer from the gateway: still close the payment once its
+            // checkout has expired, so it does not stay "pending" forever.
+            try {
+                $this->paymentService->expireIfDue($reference, $now);
+            } catch (Throwable) {
+                // Reported above.
+            }
+        } finally {
+            $this->reschedule($reference, $now);
+        }
     }
 
     private function reschedule(string $reference, DateTimeImmutable $now): void

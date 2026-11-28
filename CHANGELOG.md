@@ -6,6 +6,42 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Several owners (tenants) in one application, with nothing to change for a
+  single application:
+  - `Contracts\PaymentOwnerContext` (default `Ownership\SingleOwner`, no owner):
+    the current owner's public key, and `run()` to act as a stored payment's owner.
+  - `Contracts\GatewayCredentialsResolver` (default `Ownership\ConfigCredentials`):
+    gateway configuration per owner, applied over `config('payment-gateway.<gateway>')`.
+    Gateway services are now built per owner and credentials (`bind` instead of
+    `singleton`), and `GatewayManager` caches one instance per owner and credentials;
+    `GatewayManager::forget()` drops them.
+  - `owner_key` on the three package tables (empty without an owner), set on
+    every new row and applied to every query; webhook deduplication is unique per
+    owner (`owner_key, gateway, event_id`).
+  - Owner routes `{prefix}/owners/{owner}/webhooks/{gateway}/{type?}` and
+    `{prefix}/owners/{owner}/return/{gateway}` (`payment-gateway.owner.*`), entered
+    by the `EnterPaymentOwner` middleware before signature checks.
+  - `payments:reconcile`, `payments:redispatch-unfulfilled` and
+    `payments:resolve-refund` handle each payment as its owner; `payments:prune-webhooks`
+    prunes every owner.
+  - `owner` on every package event.
+  - `owners.required` (`PAYMENT_GATEWAY_OWNERS_REQUIRED`): fail closed without an
+    owner (`MissingPaymentOwnerException`) and accept webhooks only on owner routes.
+- `Contracts\GatewaySettingsStore`: where `GatewaySettingsManager` saves
+  (`EnvironmentManager`, the .env file, by default). Other stores skip
+  `config:clear` and `queue:restart`.
+- An application binding of `Contracts\GatewayAvailabilityInterface` now decides
+  which gateways accept new payments.
+
+### Upgrade
+- Run the new migration (`add_owner_key_to_payment_tables`). Existing rows get
+  an empty owner and keep working.
+- An application that bound its own instances of the gateway services as
+  singletons is unaffected; code that relied on `KashierGateway`,
+  `FawaterkGateway` or their clients being container singletons should take
+  them from `GatewayManager` instead.
+
 ### Fixed
 - Kashier: `cancelPayment()` no longer fails when the session abandon call is
   rejected (E-K4: Kashier test answers the documented

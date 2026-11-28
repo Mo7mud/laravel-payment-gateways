@@ -54,6 +54,15 @@ return [
         'middleware' => ['api', 'throttle:'.(int) env('PAYMENT_GATEWAY_WEBHOOK_RATE_LIMIT', 600).',1'],
     ],
 
+    // Payments of several owners (tenants) in one application. Bind
+    // Contracts\PaymentOwnerContext and Contracts\GatewayCredentialsResolver;
+    // see docs/usage.md "Several owners". With required on, any query or new
+    // payment without an owner in context fails, and webhooks and returns are
+    // only accepted on the owner URLs (payment-gateway.owner.*).
+    'owners' => [
+        'required' => env('PAYMENT_GATEWAY_OWNERS_REQUIRED', false),
+    ],
+
     'return' => [
         // Where to send the customer after checkout. Placeholders: {reference},
         // {status}, {gateway}, {error}. Leave empty to get a JSON response.
