@@ -1,5 +1,6 @@
 {
     "preset": "laravel",
+    "exclude": ["pg-playground"],
     "rules": {
         "declare_strict_types": true
     }

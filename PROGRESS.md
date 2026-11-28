@@ -17,6 +17,12 @@
 | تعدد الملاك (طلب القالب `filament-starter`، قراره D9) | ✅ مستني الإصدار | عقد المالك وعقد المفاتيح، و`owner_key` في الجداول، وروابط webhook ورجوع لكل مالك، والأوامر بتشتغل كمالك كل دفع، و`owner` في الـ events، و`owners.required`، وعقد تخزين لصفحة الإعدادات. والتوثيق في `docs/usage.md` القسم 13 |
 | الباقي (R2 الاختبار، R4–R15، R17–R19) | ⏸️ مؤجّل | بيتعمل بس لو مشروع طلبه |
 
+## تجربة تعدد الملاك في `pg-playground` (2026-11-28، محلي على SQLite ومفاتيح Kashier test)
+- **الترقية:** دفع اتعمل بالإصدار القديم، وبعد الـ migration الجديدة فضل شغال (`owner_key` فاضي)، و`getPaymentStatus()` و`payments:reconcile` اشتغلوا عادي.
+- **مالكين (`acme` بمفاتيح test الحقيقية، و`nile` بمفاتيح غلط، و`owners.required` شغال):** دفع `acme` اتعمل على Kashier واتسجل بمالكه، و`nile` مش شايفه (`PaymentNotFoundException`)، و`nile` لما عمل دفع Kashier رد "Invalid secret key" (يعني مفاتيحه هو اللي اتستخدمت)، والـ query من غير مالك رمى `MissingPaymentOwnerException`.
+- **الـ webhook:** موقّع بمفتاح `acme` على رابط `acme` ‏200، وعلى رابط `nile` ‏401، ومن غير مالك 404، ومالك مجهول 404.
+- **`payments:reconcile`:** دفع `acme` اتعالج كمالكه، والدفعين القديمين من غير مالك فشلوا مقفولين (متوقع مع `required`، ومكتوب في `docs/usage.md`).
+
 ## قرارات
 - **تعدد الملاك:** المالك بيتحدد من `PaymentOwnerContext` بس (والرابط في الـ webhook)، وعمره ما بيتاخد من محتوى الإشعار. والـ scope global على الموديلات الثلاثة، فأي query في الحزمة بيتقيد لوحده من غير ما نغيّر الـ repositories. والقراءة عبر الملاك بس في الأوامر المجدولة (`PaymentOwnership::acrossOwners`)، وبعدها كل دفع جوه `runAs()` بتاع مالكه. و`owner_key` نص مش null (فاضي من غير مالك) علشان الـ unique يفضل شغال على MySQL. والـ `reference` فضل فريد على مستوى التطبيق، ومعرّفات البوابة كمان (الـ lookup متقيد بالمالك، والتكرار بيفشل مقفول). ومنع تكرار الـ webhook بقى لكل مالك.
 - **مفاتيح المالك:** `GatewayCredentialsResolver` بيرجّع مفاتيح بتتحط فوق الـ config، وخدمات البوابات بقت `bind`، و`GatewayManager` بيخزن نسخة لكل (مالك + hash الإعدادات)، فتغيير المفاتيح بيبني نسخة جديدة من غير restart.

@@ -317,7 +317,7 @@ public function resolve(string $gateway, ?string $owner): array
 
 **6. الـ events:** كل event فيه `owner` (المفتاح العام، أو null)، علشان الـ listener، حتى لو queued، يشتغل كمالك الدفع.
 
-**7. الإغلاق عند الشك:** `PAYMENT_GATEWAY_OWNERS_REQUIRED=true` (`owners.required`). ساعتها أي query أو دفع جديد من غير مالك بيرمي `MissingPaymentOwnerException`، والـ webhooks والرجوع مش بتتقبل غير على روابط الملاك (غير كده `404`، والمالك المجهول `404`).
+**7. الإغلاق عند الشك:** `PAYMENT_GATEWAY_OWNERS_REQUIRED=true` (`owners.required`). ساعتها أي query أو دفع جديد من غير مالك بيرمي `MissingPaymentOwnerException`، والـ webhooks والرجوع مش بتتقبل غير على روابط الملاك (غير كده `404`، والمالك المجهول `404`). والصفوف القديمة اللي اتعملت قبل الملاك (`owner_key` فاضي) مش بتتعالج في الوضع ده، فانقلها لمالكها قبل ما تفعّله.
 
 **8. صفحة الإعدادات:** `GatewaySettingsManager` بيحفظ عن طريق `Contracts\GatewaySettingsStore` (الافتراضي `.env`). ولو ربطت store بتاعك (إعدادات مشفرة لكل مستأجر)، الحفظ بيروح له، ومن غير `config:clear` ولا `queue:restart`. ولو التطبيق ليه لوحته، سيب `admin.enabled` مقفول.
 
