@@ -16,8 +16,8 @@ enum GatewayName: string
     case PAYMOB = 'paymob';
     /** @deprecated Reserved name; no implementation ships with the package. */
     case FAWRY = 'fawry';
-    /** @deprecated Reserved name; no implementation ships with the package. */
     case STRIPE = 'stripe';
+    case PAYPAL = 'paypal';
     /** Test double, see Testing\MockGateway. */
     case MOCK = 'mock';
 

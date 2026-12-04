@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Mo7mud\LaravelPaymentGateway\Gateways\Fawaterk\FawaterkGateway;
 use Mo7mud\LaravelPaymentGateway\Gateways\Kashier\KashierGateway;
 use Mo7mud\LaravelPaymentGateway\Gateways\Kashier\KashierSignatureVerifier;
+use Mo7mud\LaravelPaymentGateway\Gateways\PayPal\PayPalGateway;
+use Mo7mud\LaravelPaymentGateway\Gateways\Stripe\StripeGateway;
 use Mo7mud\LaravelPaymentGateway\Support\PayloadRedactor;
 use Mo7mud\LaravelPaymentGateway\Support\ReturnRedirect;
 
@@ -26,6 +28,8 @@ return [
     'gateways' => [
         'kashier' => KashierGateway::class,
         'fawaterk' => FawaterkGateway::class,
+        'stripe' => StripeGateway::class,
+        'paypal' => PayPalGateway::class,
     ],
 
     // Prefixed defaults: most applications already own a `payments` table.
@@ -249,6 +253,74 @@ return [
                             ],
                         ],
                     ],
+                    'stripe' => [
+                        'display_name' => 'payment-gateway::admin.gateways.stripe',
+                        'sort_order' => 30,
+                        'mode' => [
+                            'env' => 'STRIPE_ENVIRONMENT', 'label' => 'payment-gateway::admin.fields.environment', 'default' => 'test',
+                            'options' => ['test' => 'payment-gateway::admin.modes.test', 'live' => 'payment-gateway::admin.modes.live'],
+                        ],
+                        'credentials' => [
+                            'secret_key' => [
+                                'label' => 'payment-gateway::admin.fields.secret_key', 'type' => 'secret', 'legacy_env' => 'STRIPE_SECRET_KEY',
+                                'env' => ['test' => 'STRIPE_TEST_SECRET_KEY', 'live' => 'STRIPE_LIVE_SECRET_KEY'],
+                            ],
+                            'webhook_secret' => [
+                                'label' => 'payment-gateway::admin.fields.webhook_secret', 'type' => 'secret', 'legacy_env' => 'STRIPE_WEBHOOK_SECRET',
+                                'env' => ['test' => 'STRIPE_TEST_WEBHOOK_SECRET', 'live' => 'STRIPE_LIVE_WEBHOOK_SECRET'],
+                            ],
+                        ],
+                        'env' => [
+                            'STRIPE_HTTP_TIMEOUT' => ['label' => 'payment-gateway::admin.fields.http_timeout', 'type' => 'number', 'min' => 5, 'max' => 60],
+                        ],
+                        'extra_env' => [],
+                        'routes' => [
+                            'webhook' => [
+                                'env' => 'STRIPE_WEBHOOK_URL',
+                                'candidates' => [['route' => 'payment-gateway.webhook', 'parameters' => ['gateway' => 'stripe']]],
+                            ],
+                            'return' => [
+                                'env' => 'STRIPE_RETURN_URL',
+                                'candidates' => [['route' => 'payment-gateway.return', 'parameters' => ['gateway' => 'stripe']]],
+                            ],
+                        ],
+                    ],
+                    'paypal' => [
+                        'display_name' => 'payment-gateway::admin.gateways.paypal',
+                        'sort_order' => 40,
+                        'mode' => [
+                            'env' => 'PAYPAL_ENVIRONMENT', 'label' => 'payment-gateway::admin.fields.environment', 'default' => 'test',
+                            'options' => ['test' => 'payment-gateway::admin.modes.test', 'live' => 'payment-gateway::admin.modes.live'],
+                        ],
+                        'credentials' => [
+                            'client_id' => [
+                                'label' => 'payment-gateway::admin.fields.client_id', 'type' => 'text', 'legacy_env' => 'PAYPAL_CLIENT_ID',
+                                'env' => ['test' => 'PAYPAL_TEST_CLIENT_ID', 'live' => 'PAYPAL_LIVE_CLIENT_ID'],
+                            ],
+                            'client_secret' => [
+                                'label' => 'payment-gateway::admin.fields.client_secret', 'type' => 'secret', 'legacy_env' => 'PAYPAL_CLIENT_SECRET',
+                                'env' => ['test' => 'PAYPAL_TEST_CLIENT_SECRET', 'live' => 'PAYPAL_LIVE_CLIENT_SECRET'],
+                            ],
+                            'webhook_id' => [
+                                'label' => 'payment-gateway::admin.fields.webhook_id', 'type' => 'text', 'pattern' => '/^[A-Za-z0-9_-]+$/', 'legacy_env' => 'PAYPAL_WEBHOOK_ID',
+                                'env' => ['test' => 'PAYPAL_TEST_WEBHOOK_ID', 'live' => 'PAYPAL_LIVE_WEBHOOK_ID'],
+                            ],
+                        ],
+                        'env' => [
+                            'PAYPAL_HTTP_TIMEOUT' => ['label' => 'payment-gateway::admin.fields.http_timeout', 'type' => 'number', 'min' => 5, 'max' => 60],
+                        ],
+                        'extra_env' => [],
+                        'routes' => [
+                            'webhook' => [
+                                'env' => 'PAYPAL_WEBHOOK_URL',
+                                'candidates' => [['route' => 'payment-gateway.webhook', 'parameters' => ['gateway' => 'paypal']]],
+                            ],
+                            'return' => [
+                                'env' => 'PAYPAL_RETURN_URL',
+                                'candidates' => [['route' => 'payment-gateway.return', 'parameters' => ['gateway' => 'paypal']]],
+                            ],
+                        ],
+                    ],
                 ],
             ],
         ],
@@ -316,6 +388,37 @@ return [
         'fep_base_urls' => [
             'test' => env('KASHIER_TEST_FEP_BASE_URL', 'https://test-fep.kashier.io'),
             'live' => env('KASHIER_LIVE_FEP_BASE_URL', 'https://fep.kashier.io'),
+        ],
+    ],
+
+    'stripe' => [
+        'environment' => env('STRIPE_ENVIRONMENT', 'test'),
+        // Stripe uses one address for test and live: the key decides the mode.
+        'api_base_url' => env('STRIPE_API_BASE_URL', 'https://api.stripe.com'),
+        'secret_key' => $paymentGatewayCredential('STRIPE', 'SECRET_KEY'),
+        'webhook_secret' => $paymentGatewayCredential('STRIPE', 'WEBHOOK_SECRET'),
+        // Older signed events are refused, so a captured one cannot be replayed.
+        'webhook_tolerance' => (int) env('STRIPE_WEBHOOK_TOLERANCE', 300),
+        'return_url' => env('STRIPE_RETURN_URL', ''),
+        'description' => env('STRIPE_DESCRIPTION'),
+        'http_timeout' => (int) env('STRIPE_HTTP_TIMEOUT', 15),
+        'connect_timeout' => (int) env('STRIPE_CONNECT_TIMEOUT', 5),
+    ],
+
+    'paypal' => [
+        'environment' => env('PAYPAL_ENVIRONMENT', 'test'),
+        'client_id' => $paymentGatewayCredential('PAYPAL', 'CLIENT_ID'),
+        'client_secret' => $paymentGatewayCredential('PAYPAL', 'CLIENT_SECRET'),
+        // The webhook's id in the PayPal app: PayPal confirms each webhook against it.
+        'webhook_id' => $paymentGatewayCredential('PAYPAL', 'WEBHOOK_ID'),
+        'return_url' => env('PAYPAL_RETURN_URL', ''),
+        'description' => env('PAYPAL_DESCRIPTION'),
+        'locale' => env('PAYPAL_LOCALE'),
+        'http_timeout' => (int) env('PAYPAL_HTTP_TIMEOUT', 15),
+        'connect_timeout' => (int) env('PAYPAL_CONNECT_TIMEOUT', 5),
+        'api_base_urls' => [
+            'test' => env('PAYPAL_TEST_API_BASE_URL', 'https://api-m.sandbox.paypal.com'),
+            'live' => env('PAYPAL_LIVE_API_BASE_URL', 'https://api-m.paypal.com'),
         ],
     ],
 ];

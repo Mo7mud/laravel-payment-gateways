@@ -6,6 +6,17 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Stripe (hosted Checkout Sessions) and PayPal (Orders API v2) gateways, with
+  status reads, reconciliation, cancellation, full and partial refunds, return
+  handling and webhooks. A Stripe webhook is accepted only with a valid
+  `Stripe-Signature` (signing secret, 5-minute tolerance); a PayPal webhook only
+  once PayPal confirms it (`webhook_id`). Both are still confirmed by reading the
+  payment back. Credentials per mode (`STRIPE_TEST_*`/`STRIPE_LIVE_*`,
+  `PAYPAL_TEST_*`/`PAYPAL_LIVE_*`), and both appear on the settings page.
+  See `docs/gateways/stripe.md` and `docs/gateways/paypal.md`.
+- `GatewayName::PAYPAL`; `GatewayName::STRIPE` is no longer a reserved name.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added

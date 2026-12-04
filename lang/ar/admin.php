@@ -26,6 +26,8 @@ return [
     ],
 
     'gateways' => [
+        'stripe' => 'Stripe',
+        'paypal' => 'PayPal',
         'kashier' => 'كاشير',
         'fawaterk' => 'فواتيرك',
     ],
@@ -36,6 +38,8 @@ return [
     ],
 
     'fields' => [
+        'webhook_secret' => 'سر توقيع الإشعارات',
+        'webhook_id' => 'معرّف الإشعارات',
         'environment' => 'البيئة',
         'client_id' => 'معرّف العميل (OAuth Client ID)',
         'client_secret' => 'سر العميل (OAuth Client Secret)',

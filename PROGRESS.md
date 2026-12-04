@@ -15,6 +15,7 @@
 | طبقة الإعدادات لأي لوحة (`package-admin-refactor.md`) | ✅ الخطوات 1–4 | `GatewaySettingsManager` + `SettingsSaveResult`، ومفاتيح test/live لكل بوابة، والكونترولر بقى رفيع، والترجمة (ar/en)، وإرشادات Boost، والتوثيق في `docs/usage.md` |
 | التنظيف قبل Packagist | ✅ | Pint على الكود كله، وphpstan level 6 من غير baseline |
 | تعدد الملاك (طلب القالب `filament-starter`، قراره D9) | ✅ مستني الإصدار | عقد المالك وعقد المفاتيح، و`owner_key` في الجداول، وروابط webhook ورجوع لكل مالك، والأوامر بتشتغل كمالك كل دفع، و`owner` في الـ events، و`owners.required`، وعقد تخزين لصفحة الإعدادات. والتوثيق في `docs/usage.md` القسم 13 |
+| بوابتا Stripe وPayPal (طلب القالب `filament-starter`) | ✅ مستني الإصدار | Checkout Sessions وOrders v2، والـ webhook بالتوقيع (Stripe) وبتأكيد PayPal، وكله بيتأكد بقراءة الدفع. والمرجع `docs/gateways/stripe.md` و`paypal.md`. ❓ دفع حقيقي على test/sandbox لسه |
 | الباقي (R2 الاختبار، R4–R15، R17–R19) | ⏸️ مؤجّل | بيتعمل بس لو مشروع طلبه |
 
 ## تجربة تعدد الملاك في `pg-playground` (2026-11-28، محلي على SQLite ومفاتيح Kashier test)

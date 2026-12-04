@@ -34,6 +34,13 @@ use Mo7mud\LaravelPaymentGateway\Gateways\Kashier\KashierClientInterface;
 use Mo7mud\LaravelPaymentGateway\Gateways\Kashier\KashierGateway;
 use Mo7mud\LaravelPaymentGateway\Gateways\Kashier\KashierSignatureVerifier;
 use Mo7mud\LaravelPaymentGateway\Gateways\Kashier\KashierStatusMapper;
+use Mo7mud\LaravelPaymentGateway\Gateways\PayPal\PayPalClient;
+use Mo7mud\LaravelPaymentGateway\Gateways\PayPal\PayPalClientInterface;
+use Mo7mud\LaravelPaymentGateway\Gateways\PayPal\PayPalGateway;
+use Mo7mud\LaravelPaymentGateway\Gateways\Stripe\StripeClient;
+use Mo7mud\LaravelPaymentGateway\Gateways\Stripe\StripeClientInterface;
+use Mo7mud\LaravelPaymentGateway\Gateways\Stripe\StripeGateway;
+use Mo7mud\LaravelPaymentGateway\Gateways\Stripe\StripeSignatureVerifier;
 use Mo7mud\LaravelPaymentGateway\Infrastructure\DatabaseTransactionRunner;
 use Mo7mud\LaravelPaymentGateway\Ownership\ConfigCredentials;
 use Mo7mud\LaravelPaymentGateway\Ownership\PaymentOwnership;
@@ -71,6 +78,8 @@ final class PaymentServiceProvider extends ServiceProvider
 
         $this->registerKashier();
         $this->registerFawaterk();
+        $this->registerStripe();
+        $this->registerPayPal();
 
         $this->app->singleton(EnvironmentManager::class, static fn (): EnvironmentManager => new EnvironmentManager);
         $this->app->singleton(PaymentIntegrationService::class, static fn (Application $app): PaymentIntegrationService => new PaymentIntegrationService(
@@ -217,6 +226,55 @@ final class PaymentServiceProvider extends ServiceProvider
             statuses: $app->make(KashierStatusMapper::class),
             config: $this->gatewayConfig('kashier'),
             logger: $this->logger($app),
+        ));
+    }
+
+    private function registerStripe(): void
+    {
+        // Built per owner, like the others: the gateway manager caches one instance per owner and credentials.
+        $this->app->bind(StripeClientInterface::class, function (Application $app): StripeClientInterface {
+            $config = $this->gatewayConfig('stripe');
+
+            return new StripeClient(
+                http: $app->make(HttpFactory::class),
+                secretKey: (string) ($config['secret_key'] ?? ''),
+                apiBaseUrl: (string) ($config['api_base_url'] ?? 'https://api.stripe.com'),
+                timeout: max(1, (int) ($config['http_timeout'] ?? 15)),
+                connectTimeout: max(1, (int) ($config['connect_timeout'] ?? 5)),
+            );
+        });
+
+        $this->app->bind(StripeSignatureVerifier::class, fn (): StripeSignatureVerifier => new StripeSignatureVerifier(
+            (string) ($this->gatewayConfig('stripe')['webhook_secret'] ?? ''),
+            max(1, (int) ($this->gatewayConfig('stripe')['webhook_tolerance'] ?? 300)),
+        ));
+
+        $this->app->bind(StripeGateway::class, fn (Application $app): StripeGateway => new StripeGateway(
+            client: $app->make(StripeClientInterface::class),
+            signatures: $app->make(StripeSignatureVerifier::class),
+            config: $this->gatewayConfig('stripe'),
+        ));
+    }
+
+    private function registerPayPal(): void
+    {
+        $this->app->bind(PayPalClientInterface::class, function (Application $app): PayPalClientInterface {
+            $config = $this->gatewayConfig('paypal');
+            $environment = (string) ($config['environment'] ?? 'test');
+
+            return new PayPalClient(
+                http: $app->make(HttpFactory::class),
+                clientId: (string) ($config['client_id'] ?? ''),
+                clientSecret: (string) ($config['client_secret'] ?? ''),
+                apiBaseUrl: (string) ($config['api_base_urls'][$environment] ?? ''),
+                timeout: max(1, (int) ($config['http_timeout'] ?? 15)),
+                connectTimeout: max(1, (int) ($config['connect_timeout'] ?? 5)),
+            );
+        });
+
+        $this->app->bind(PayPalGateway::class, fn (Application $app): PayPalGateway => new PayPalGateway(
+            client: $app->make(PayPalClientInterface::class),
+            config: $this->gatewayConfig('paypal'),
         ));
     }
 

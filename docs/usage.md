@@ -3,10 +3,10 @@
 > الدليل ده بيشرح الإصدار الحالي زي ما هو في الكود. أي حاجة لسه متعملتش متعلّم عليها **(مخطط)**، ورقمها من المراجعة (R1، R3، R16...).
 
 ## 1. الفكرة في سطرين
-الحزمة بتغلّف أكتر من بوابة (حالياً Kashier وFawaterk) ورا API واحد. **هي وحدها اللي بتغيّر حالة الدفع**، وبتبلّغ التطبيق بالـ Events. التطبيق عمره ما يصدّق صفحة الرجوع أو query string. التطبيق بيسمع `PaymentSucceeded` وينفّذ الطلب.
+الحزمة بتغلّف أكتر من بوابة (حالياً Kashier وFawaterk وStripe وPayPal) ورا API واحد. **هي وحدها اللي بتغيّر حالة الدفع**، وبتبلّغ التطبيق بالـ Events. التطبيق عمره ما يصدّق صفحة الرجوع أو query string. التطبيق بيسمع `PaymentSucceeded` وينفّذ الطلب.
 
 ```
-التطبيق ── createPayment ──► PaymentService ──► Gateway (Kashier/Fawaterk)
+التطبيق ── createPayment ──► PaymentService ──► Gateway (Kashier/Fawaterk/Stripe/PayPal)
    ▲                              │  ▲
    │ Events (بعد الـ commit)       │  └── webhook / status query / reconcile
    └──────────────────────────────┘
@@ -219,7 +219,7 @@ creation_failed  failed / cancelled / expired ──(دفع اتأكد متأخ�
 ## 7. الـ Routes
 | Route | الاستخدام |
 |---|---|
-| `POST {prefix}/webhooks/{gateway}/{type?}` | Kashier: `/webhooks/kashier`. Fawaterk: `/webhooks/fawaterk/paid_json` و`/failed` و`/cancel` و`/refund` |
+| `POST {prefix}/webhooks/{gateway}/{type?}` | Kashier: `/webhooks/kashier`. Fawaterk: `/webhooks/fawaterk/paid_json` و`/failed` و`/cancel` و`/refund` | Stripe: `/webhooks/stripe`. PayPal: `/webhooks/paypal` 
 | `GET\|POST {prefix}/return/{gateway}` | رجوع العميل. الـ query مش بيغيّر الحالة، بس ممكن يتسأل الـ API (تحت). وبعدها redirect أو JSON |
 | `POST {prefix}/owners/{owner}/webhooks/{gateway}/{type?}` | نفس الـ webhook لمالك واحد (`payment-gateway.owner.webhook`). التوقيع بيتراجع بمفاتيح المالك ده (القسم 13) |
 | `GET\|POST {prefix}/owners/{owner}/return/{gateway}` | نفس الرجوع لمالك واحد (`payment-gateway.owner.return`) |

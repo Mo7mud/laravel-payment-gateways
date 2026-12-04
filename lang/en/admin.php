@@ -27,6 +27,8 @@ return [
     ],
 
     'gateways' => [
+        'stripe' => 'Stripe',
+        'paypal' => 'PayPal',
         'kashier' => 'Kashier',
         'fawaterk' => 'Fawaterk',
     ],
@@ -37,6 +39,8 @@ return [
     ],
 
     'fields' => [
+        'webhook_secret' => 'Webhook Signing Secret',
+        'webhook_id' => 'Webhook ID',
         'environment' => 'Environment',
         'client_id' => 'OAuth Client ID',
         'client_secret' => 'OAuth Client Secret',
